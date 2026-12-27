@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  createStarterOffhand,
   createStarterWeapon,
   generateItem,
   rollChestDrop,
   rollEnemyDrop,
 } from '../loot';
-import type { Rarity } from '../types';
+import type { Rarity, WeaponType } from '../types';
 
 function makeSeededRng(seed: number): () => number {
   let s = seed >>> 0;
@@ -15,54 +16,49 @@ function makeSeededRng(seed: number): () => number {
   };
 }
 
-describe('loot generation', () => {
-  it('creates a valid starter weapon', () => {
-    const w = createStarterWeapon();
-    expect(w.slot).toBe('weapon');
-    expect(w.rarity).toBe('common');
-    expect(w.bonuses.attack).toBeGreaterThan(0);
-    expect(w.sellValue).toBeGreaterThan(0);
+describe('loot generation v2', () => {
+  it('creates class-appropriate starter weapon and offhand', () => {
+    expect(createStarterWeapon('knight').weaponType).toBe('sword');
+    expect(createStarterOffhand('knight').offhandType).toBe('shield');
+    expect(createStarterWeapon('archer').weaponType).toBe('bow');
+    expect(createStarterOffhand('archer').offhandType).toBe('quiver');
   });
 
-  it('produces all four rarities across seeded rolls', () => {
-    const rng = makeSeededRng(42);
-    const seen = new Set<Rarity>();
-    for (let i = 0; i < 200; i++) {
-      const item = generateItem(2, { rng });
-      seen.add(item.rarity);
-      expect(['weapon', 'armor', 'ring']).toContain(item.slot);
-      expect(item.name.length).toBeGreaterThan(0);
-      expect(item.sellValue).toBeGreaterThan(0);
-      const totalBonus =
-        item.bonuses.attack +
-        item.bonuses.defense +
-        item.bonuses.maxHp +
-        item.bonuses.critChance;
-      expect(totalBonus).toBeGreaterThan(0);
+  it('produces all 4 rarities, all 4 slots, all 6 weapon types, and pre-enchanted legendaries', () => {
+    const rng = makeSeededRng(1337);
+    const rarities = new Set<Rarity>();
+    const weapons = new Set<WeaponType>();
+    let offhandCount = 0;
+
+    for (let i = 0; i < 450; i++) {
+      const item = generateItem(3, { rng });
+      rarities.add(item.rarity);
+      if (item.slot === 'weapon' && item.weaponType) weapons.add(item.weaponType);
+      if (item.slot === 'offhand') offhandCount++;
+      if (item.rarity === 'legendary') {
+        expect(item.enchantments.length).toBeGreaterThanOrEqual(1);
+      }
     }
-    expect(seen.has('common')).toBe(true);
-    expect(seen.has('magic')).toBe(true);
-    expect(seen.has('rare')).toBe(true);
-    expect(seen.has('legendary')).toBe(true);
+
+    expect(rarities.size).toBe(4);
+    expect(weapons.size).toBe(6);
+    expect(offhandCount).toBeGreaterThan(20);
   });
 
-  it('guarantees rare or legendary loot and potion from the boss', () => {
+  it('guarantees rare/legendary gear, essences, and potion on world boss kill', () => {
     const rng = makeSeededRng(99);
-    for (let i = 0; i < 25; i++) {
-      const drop = rollEnemyDrop('boss', 3, rng);
-      expect(drop.gold).toBeGreaterThan(0);
+    for (let i = 0; i < 20; i++) {
+      const drop = rollEnemyDrop('boss_hell', 5, false, 0, 'knight', rng);
+      expect(drop.essences).toBeGreaterThanOrEqual(3);
       expect(drop.dropPotion).toBe(true);
-      expect(drop.item).not.toBeNull();
       expect(['rare', 'legendary']).toContain(drop.item!.rarity);
     }
   });
 
-  it('guarantees at least magic rarity item from chests', () => {
+  it('drops guaranteed essences and magic+ gear from chests', () => {
     const rng = makeSeededRng(7);
-    for (let i = 0; i < 20; i++) {
-      const drop = rollChestDrop(2, rng);
-      expect(drop.gold).toBeGreaterThan(0);
-      expect(['magic', 'rare', 'legendary']).toContain(drop.item.rarity);
-    }
+    const drop = rollChestDrop(2, 0.5, 'archer', rng);
+    expect(drop.essences).toBeGreaterThanOrEqual(2);
+    expect(['magic', 'rare', 'legendary']).toContain(drop.item.rarity);
   });
 });

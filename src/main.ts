@@ -1,15 +1,27 @@
 import { SoundEngine } from './audio/sfx';
 import {
+  advanceFloor,
   createDefaultSaveData,
   createGameState,
+  enchantItemInState,
   equipItem,
   getNearestInteractable,
+  rerollEnchants,
+  selectHeroClass,
+  selectWorld,
   sellItem,
   startNewRun,
   stepGame,
   triggerInteract,
 } from './game/engine';
-import { RARITY_COLORS, type GameMode, type TouchControlsMode } from './game/types';
+import {
+  RARITY_COLORS,
+  type GameMode,
+  type HeroClass,
+  type InventoryTab,
+  type TouchControlsMode,
+  type WorldId,
+} from './game/types';
 import { InputController } from './input/controller';
 import { KeyboardMouseInput } from './input/keyboardMouse';
 import { TouchControls } from './input/touch';
@@ -59,38 +71,44 @@ function bootstrap(): void {
   });
   touch.setMode(state.settings.touchControlsMode, false);
 
-  const toggleInventory = () => {
+  const isActiveRunMode = (m: GameMode) => m === 'playing' || m === 'floor_clear' || m === 'victory';
+
+  const openInventory = (tab?: InventoryTab) => {
     if (state.mode === 'title' || state.mode === 'defeat') return;
     if (state.mode === 'inventory') {
-      state.mode = previousModeBeforeOverlay;
+      if (tab && state.inventoryTab !== tab) {
+        state.inventoryTab = tab;
+      } else {
+        state.mode = previousModeBeforeOverlay;
+      }
     } else {
       previousModeBeforeOverlay = state.mode === 'paused' ? 'playing' : state.mode;
+      state.inventoryTab = tab ?? 'gear';
       state.mode = 'inventory';
       kb.clearHeld();
     }
-    touch.refreshVisibility(state.mode === 'playing' || state.mode === 'victory');
+    touch.refreshVisibility(isActiveRunMode(state.mode));
+    hud.forceRefreshModal(state);
   };
 
   const togglePause = () => {
     if (state.mode === 'title' || state.mode === 'defeat') return;
-    if (state.mode === 'inventory') {
-      state.mode = previousModeBeforeOverlay;
-    } else if (state.mode === 'paused') {
+    if (state.mode === 'inventory' || state.mode === 'paused') {
       state.mode = previousModeBeforeOverlay;
     } else {
       previousModeBeforeOverlay = state.mode;
       state.mode = 'paused';
       kb.clearHeld();
     }
-    touch.refreshVisibility(state.mode === 'playing' || state.mode === 'victory');
+    touch.refreshVisibility(isActiveRunMode(state.mode));
   };
 
   const kb = new KeyboardMouseInput(canvas, {
     onFirstGesture: () => sfx.unlock(),
-    onToggleInventory: toggleInventory,
+    onToggleInventory: () => openInventory(),
     onTogglePause: togglePause,
     onCanvasInteract: (wx, wy) => {
-      if (state.mode === 'playing' || state.mode === 'victory') {
+      if (isActiveRunMode(state.mode)) {
         triggerInteract(state, { x: wx, y: wy });
       }
     },
@@ -103,16 +121,47 @@ function bootstrap(): void {
     onStartRun: () => {
       sfx.unlock();
       startNewRun(state);
+      renderer.initMap(state.map);
       touch.setMode(state.settings.touchControlsMode, true);
       persist();
     },
-    onToggleInventory: () => {
+    onAdvanceFloor: () => {
       sfx.unlock();
-      toggleInventory();
+      advanceFloor(state);
+      renderer.initMap(state.map);
+      persist();
+    },
+    onSelectClass: (heroClass: HeroClass) => {
+      sfx.unlock();
+      selectHeroClass(state, heroClass);
+      persist();
+      hud.forceRefreshModal(state);
+    },
+    onSelectWorld: (worldId: WorldId) => {
+      sfx.unlock();
+      selectWorld(state, worldId);
+      renderer.initMap(state.map);
+      persist();
+      hud.forceRefreshModal(state);
+    },
+    onToggleInventory: (tab?: InventoryTab) => {
+      sfx.unlock();
+      openInventory(tab);
+    },
+    onSwitchInventoryTab: (tab: InventoryTab) => {
+      state.inventoryTab = tab;
+      hud.forceRefreshModal(state);
     },
     onTogglePause: () => {
       sfx.unlock();
       togglePause();
+    },
+    onReturnToTitle: () => {
+      state.mode = 'title';
+      kb.clearHeld();
+      touch.refreshVisibility(false);
+      persist();
+      hud.forceRefreshModal(state);
     },
     onToggleMute: () => {
       sfx.unlock();
@@ -131,9 +180,19 @@ function bootstrap(): void {
       sellItem(state, itemId);
       hud.forceRefreshModal(state);
     },
+    onEnchantItem: (itemId, tierIndex) => {
+      sfx.unlock();
+      enchantItemInState(state, itemId, tierIndex);
+      hud.forceRefreshModal(state);
+    },
+    onRerollEnchants: () => {
+      sfx.unlock();
+      rerollEnchants(state);
+      hud.forceRefreshModal(state);
+    },
     onSetTouchMode: (mode: TouchControlsMode) => {
       state.settings.touchControlsMode = mode;
-      touch.setMode(mode, state.mode === 'playing' || state.mode === 'victory');
+      touch.setMode(mode, isActiveRunMode(state.mode));
       persist();
       hud.forceRefreshModal(state);
     },
@@ -154,14 +213,9 @@ function bootstrap(): void {
     },
   });
 
-  // Unlock audio on first pointer interaction anywhere
   window.addEventListener('pointerdown', () => sfx.unlock(), { passive: true });
-
-  // Auto-save safely when leaving / hiding tab (important on iOS Safari PWA)
   window.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      persist();
-    }
+    if (document.visibilityState === 'hidden') persist();
   });
   window.addEventListener('pagehide', () => persist());
 
@@ -189,24 +243,21 @@ function bootstrap(): void {
 
     stepGame(state, input, rawDt);
 
-    // Process emitted game events for audio & persistence
     if (state.events.length > 0) {
       let shouldSave = false;
       for (const evt of state.events) {
-        if (evt.type === 'save_needed') {
-          shouldSave = true;
-        } else {
-          sfx.play(evt.type);
-        }
+        if (evt.type === 'save_needed') shouldSave = true;
+        else if (evt.type === 'open_enchant') openInventory('enchant');
+        else sfx.play(evt.type);
       }
       state.events.length = 0;
       if (shouldSave) persist();
     }
 
-    const playingOrVictory = state.mode === 'playing' || state.mode === 'victory';
-    touch.refreshVisibility(playingOrVictory);
+    const active = isActiveRunMode(state.mode);
+    touch.refreshVisibility(active);
 
-    const nearby = playingOrVictory ? getNearestInteractable(state, 42) : null;
+    const nearby = active ? getNearestInteractable(state, 66) : null;
     touch.updateHud(
       state.hero.skillCooldown,
       state.hero.skillMaxCooldown,
@@ -214,13 +265,14 @@ function bootstrap(): void {
       state.hero.dashCooldown,
       state.hero.dashMaxCooldown,
       state.hero.potions,
-      nearby
+      nearby,
+      state.hero.skillName
     );
 
     hud.update(
       state,
       nearby?.label ?? null,
-      nearby?.rarity ? RARITY_COLORS[nearby.rarity] : null,
+      nearby?.rarity ? RARITY_COLORS[nearby.rarity] : nearby?.kind === 'altar' ? '#b197fc' : null,
       touch.isVisible()
     );
 

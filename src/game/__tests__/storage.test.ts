@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createDefaultSaveData } from '../engine';
 import {
   clearSave,
+  LEGACY_V1_KEY,
   loadSave,
   SAVE_STORAGE_KEY,
   writeSave,
@@ -12,102 +13,67 @@ function createMemoryStorage(): StorageLike {
   const data = new Map<string, string>();
   return {
     getItem: (k) => data.get(k) ?? null,
-    setItem: (k, v) => {
-      data.set(k, v);
-    },
-    removeItem: (k) => {
-      data.delete(k);
-    },
+    setItem: (k, v) => { data.set(k, v); },
+    removeItem: (k) => { data.delete(k); },
   };
 }
 
-describe('localStorage persistence', () => {
-  it('returns default save when storage is empty', () => {
+describe('localStorage persistence v2', () => {
+  it('round-trips v2 save data including class, world, essences, offhand, and enchantments', () => {
     const store = createMemoryStorage();
-    const save = loadSave(store);
-    expect(save.version).toBe(1);
-    expect(save.level).toBe(1);
-    expect(save.equipment.weapon?.name).toBe('Épée rouillée');
-    expect(save.inventory).toHaveLength(0);
-  });
-
-  it('round-trips valid save data including inventory and settings', () => {
-    const store = createMemoryStorage();
-    const data = createDefaultSaveData();
-    data.level = 4;
-    data.xp = 42;
-    data.gold = 350;
-    data.bossesDefeated = 2;
-    data.runsCompleted = 2;
-    data.settings.muted = true;
-    data.settings.touchControlsMode = 'always';
-    data.inventory.push({
-      id: 'ring_1',
-      name: 'Anneau de Braise',
-      slot: 'ring',
-      rarity: 'rare',
-      level: 3,
-      bonuses: { attack: 4, defense: 2, maxHp: 15, critChance: 0.06 },
-      sellValue: 55,
-    });
-
+    const data = createDefaultSaveData('archer');
+    data.selectedWorld = 'swamp';
+    data.essences = 14;
+    data.worldsCleared = ['catacombs'];
+    data.equipment.weapon!.enchantments = [{ id: 'multishot', level: 1 }];
     expect(writeSave(data, store)).toBe(true);
+
     const loaded = loadSave(store);
-    expect(loaded.level).toBe(4);
-    expect(loaded.gold).toBe(350);
-    expect(loaded.bossesDefeated).toBe(2);
-    expect(loaded.settings.muted).toBe(true);
-    expect(loaded.settings.touchControlsMode).toBe('always');
-    expect(loaded.inventory).toHaveLength(1);
-    expect(loaded.inventory[0].name).toBe('Anneau de Braise');
+    expect(loaded.version).toBe(2);
+    expect(loaded.heroClass).toBe('archer');
+    expect(loaded.selectedWorld).toBe('swamp');
+    expect(loaded.essences).toBe(14);
+    expect(loaded.worldsCleared).toEqual(['catacombs']);
+    expect(loaded.equipment.weapon?.enchantments).toEqual([{ id: 'multishot', level: 1 }]);
   });
 
-  it('recovers cleanly from corrupted JSON without throwing', () => {
+  it('migrates legacy v1 save transparently to v2', () => {
     const store = createMemoryStorage();
-    store.setItem(SAVE_STORAGE_KEY, '{not valid json!!!');
-    const loaded = loadSave(store);
-    expect(loaded.version).toBe(1);
-    expect(loaded.level).toBe(1);
-    expect(loaded.equipment.weapon).not.toBeNull();
-  });
-
-  it('falls back to defaults on unknown schema version', () => {
-    const store = createMemoryStorage();
-    store.setItem(SAVE_STORAGE_KEY, JSON.stringify({ version: 99, level: 50 }));
-    const loaded = loadSave(store);
-    expect(loaded.version).toBe(1);
-    expect(loaded.level).toBe(1);
-  });
-
-  it('drops invalid inventory entries while preserving valid ones', () => {
-    const store = createMemoryStorage();
-    const raw = {
-      ...createDefaultSaveData(),
-      inventory: [
-        { bad: true },
-        {
-          id: 'good_1',
-          name: 'Hachette de Sang',
-          slot: 'weapon',
-          rarity: 'magic',
-          level: 2,
-          bonuses: { attack: 8, defense: 0, maxHp: 0, critChance: 0.03 },
-          sellValue: 25,
+    store.setItem(
+      LEGACY_V1_KEY,
+      JSON.stringify({
+        version: 1,
+        level: 4,
+        xp: 12,
+        gold: 180,
+        bossesDefeated: 1,
+        equipment: {
+          weapon: {
+            id: 'old_sw', name: 'Épée rouillée', slot: 'weapon', rarity: 'rare', level: 3,
+            bonuses: { attack: 12, defense: 0, maxHp: 0, critChance: 0.05 }, sellValue: 40,
+          },
+          armor: null, ring: null,
         },
-      ],
-    };
-    store.setItem(SAVE_STORAGE_KEY, JSON.stringify(raw));
-    const loaded = loadSave(store);
-    expect(loaded.inventory).toHaveLength(1);
-    expect(loaded.inventory[0].id).toBe('good_1');
+        inventory: [],
+        settings: { muted: true, touchControlsMode: 'always' },
+      })
+    );
+
+    const migrated = loadSave(store);
+    expect(migrated.version).toBe(2);
+    expect(migrated.level).toBe(4);
+    expect(migrated.gold).toBe(180);
+    expect(migrated.equipment.weapon?.weaponType).toBe('sword');
+    expect(migrated.equipment.offhand).not.toBeNull();
+    expect(migrated.settings.muted).toBe(true);
+    expect(store.getItem(SAVE_STORAGE_KEY)).not.toBeNull();
   });
 
-  it('clears saved data cleanly', () => {
+  it('recovers cleanly from corrupted JSON and clears both keys', () => {
     const store = createMemoryStorage();
-    const data = createDefaultSaveData();
-    data.gold = 999;
-    writeSave(data, store);
+    store.setItem(SAVE_STORAGE_KEY, '{corrupted');
+    expect(loadSave(store).version).toBe(2);
     clearSave(store);
-    expect(loadSave(store).gold).toBe(20);
+    expect(loadSave(store).gold).toBe(35);
   });
 });

@@ -17,13 +17,12 @@ export class SoundEngine {
     this.muted = muted;
   }
 
-  /**
-   * Unlocks Web Audio on the first user gesture (required by iOS Safari).
-   */
   public unlock(): void {
     try {
       if (!this.ctx) {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return;
         this.ctx = new AudioCtx();
       }
@@ -34,9 +33,7 @@ export class SoundEngine {
         const len = this.ctx.sampleRate * 0.4;
         const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         const data = buf.getChannelData(0);
-        for (let i = 0; i < len; i++) {
-          data[i] = Math.random() * 2 - 1;
-        }
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
         this.noiseBuffer = buf;
       }
     } catch {
@@ -52,6 +49,10 @@ export class SoundEngine {
       case 'swing':
         this.playNoiseSweep(now, 0.09, 1400, 380, 0.08);
         break;
+      case 'bow_shoot':
+        this.playTone(now, 'triangle', 520, 180, 0.08, 0.11);
+        this.playNoiseSweep(now, 0.07, 2600, 900, 0.06);
+        break;
       case 'hit':
         this.playTone(now, 'triangle', 150, 55, 0.09, 0.14);
         this.playNoiseSweep(now, 0.05, 900, 220, 0.06);
@@ -59,6 +60,10 @@ export class SoundEngine {
       case 'crit':
         this.playTone(now, 'triangle', 220, 65, 0.14, 0.18);
         this.playTone(now + 0.015, 'square', 660, 880, 0.12, 0.06);
+        break;
+      case 'block':
+        this.playTone(now, 'square', 420, 190, 0.1, 0.09);
+        this.playTone(now + 0.01, 'triangle', 980, 620, 0.11, 0.09);
         break;
       case 'skill':
         this.playNoiseSweep(now, 0.34, 650, 120, 0.16);
@@ -76,6 +81,17 @@ export class SoundEngine {
         this.playTone(now, 'sine', 920, 1180, 0.07, 0.07);
         this.playTone(now + 0.055, 'sine', 1240, 1520, 0.09, 0.06);
         break;
+      case 'essence':
+        this.playTone(now, 'sine', 660, 990, 0.12, 0.08);
+        this.playTone(now + 0.06, 'triangle', 1320, 1760, 0.14, 0.06);
+        break;
+      case 'enchant': {
+        const notes = [440, 554.37, 659.25, 880, 1108.73];
+        notes.forEach((f, idx) => {
+          this.playTone(now + idx * 0.055, 'sine', f, f * 1.03, 0.28, 0.085);
+        });
+        break;
+      }
       case 'loot_drop':
         this.playTone(now, 'triangle', 680, 460, 0.08, 0.07);
         this.playTone(now + 0.06, 'triangle', 860, 720, 0.09, 0.06);
@@ -101,6 +117,10 @@ export class SoundEngine {
         });
         break;
       }
+      case 'elite_death':
+        this.playNoiseSweep(now, 0.24, 620, 90, 0.14);
+        this.playTone(now, 'triangle', 293.66, 440, 0.26, 0.09);
+        break;
       case 'enemy_death':
         this.playNoiseSweep(now, 0.16, 480, 90, 0.1);
         this.playTone(now, 'sawtooth', 130, 48, 0.18, 0.08);
@@ -109,9 +129,17 @@ export class SoundEngine {
         this.playTone(now, 'sawtooth', 180, 70, 0.16, 0.14);
         this.playNoiseSweep(now, 0.09, 500, 120, 0.09);
         break;
+      case 'boss_roar':
+        this.playTone(now, 'sawtooth', 110, 48, 0.45, 0.14);
+        this.playNoiseSweep(now, 0.4, 380, 80, 0.14);
+        break;
       case 'boss_slam':
         this.playNoiseSweep(now, 0.28, 320, 60, 0.2);
         this.playTone(now, 'sawtooth', 95, 32, 0.34, 0.2);
+        break;
+      case 'floor_descend':
+        this.playTone(now, 'triangle', 260, 140, 0.32, 0.09);
+        this.playTone(now + 0.12, 'sine', 392, 523.25, 0.35, 0.07);
         break;
       case 'victory': {
         const chord = [293.66, 369.99, 440, 587.33];

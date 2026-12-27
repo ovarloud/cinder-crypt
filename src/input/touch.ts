@@ -235,9 +235,15 @@ export class TouchControls {
     dashCd: number,
     dashMaxCd: number,
     potions: number,
-    interactable: NearbyInteractable | null
+    interactable: NearbyInteractable | null,
+    skillLabel = 'Onde'
   ): void {
     if (!this.visible) return;
+
+    const skillTextEl = this.btnSkill.querySelector('.touch-btn-label');
+    if (skillTextEl && skillTextEl.textContent !== skillLabel) {
+      skillTextEl.textContent = skillLabel;
+    }
 
     const skillPct = skillCd > 0 ? Math.round((skillCd / skillMaxCd) * 100) : 0;
     this.skillCdEl.style.height = `${skillPct}%`;
@@ -259,7 +265,9 @@ export class TouchControls {
           ? 'Ouvrir'
           : interactable.kind === 'portal'
             ? 'Portail'
-            : 'Prendre';
+            : interactable.kind === 'altar'
+              ? 'Autel'
+              : 'Prendre';
     } else {
       this.btnInteract.hidden = true;
     }
